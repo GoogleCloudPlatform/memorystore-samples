@@ -23,18 +23,23 @@ async function apiRequest(url, options = {}) {
   try {
     const res = await fetch(API_URL + url, options);
 
-    if (!res.ok && res.status === 500) {
-      const errorText = "An error occurred";
-      throw new Error(errorText);
-    }
-
-    if (!res.ok && res.status === 404) {
-      const errorText = "Item not found";
-      throw new Error(errorText);
-    }
-
     if (!res.ok) {
-      throw new Error("An error occurred");
+      if (res.status === 404) {
+        throw new Error("Item not found");
+      }
+
+      let detail = "";
+      try {
+        const errorBody = await res.json();
+        detail = errorBody?.message || errorBody?.error || "";
+      } catch {
+        // Ignore non-JSON or empty error responses.
+      }
+
+      const errorText = detail
+        ? `Request failed (${res.status}): ${detail}`
+        : `Request failed with status ${res.status}`;
+      throw new Error(errorText);
     }
 
     const data = await res.json();
@@ -137,21 +142,11 @@ async function search() {
   }
 
   setLoading(true);
-  itemsContainer.innerHTML = "";
+  itemsContainer.textContent = "";
 
   const resp = await apiRequest(`/item/${encodeURIComponent(query)}`);
   if (resp && resp.data) {
-    const itemElement = document.createElement("div");
-    itemElement.className =
-      "item flex flex-row gap-2.5 p-4 bg-gray-200 rounded";
-    itemElement.innerHTML = addItemStyling(resp.data);
-
-    itemElement.dataset.id = resp.data.id;
-
-    const deleteBtn = itemElement.querySelector(".delete-btn");
-    deleteBtn.addEventListener("click", () => deleteItem(resp.data.id));
-
-    itemsContainer.appendChild(itemElement);
+    itemsContainer.appendChild(createItemElement(resp.data));
   }
 
   setLoading(false);
@@ -160,22 +155,12 @@ async function search() {
 /** Retrieve Random Items */
 async function retrieveRandom() {
   setLoading(true);
-  itemsContainer.innerHTML = "";
+  itemsContainer.textContent = "";
 
   const resp = await apiRequest("/item/random");
   if (resp && resp.data && Array.isArray(resp.data.items)) {
     resp.data.items.forEach((item) => {
-      const itemElement = document.createElement("div");
-      itemElement.className =
-        "item flex flex-row gap-2.5 p-4 bg-gray-200 rounded";
-      itemElement.innerHTML = addItemStyling(item);
-
-      itemElement.dataset.id = item.id;
-
-      const deleteBtn = itemElement.querySelector(".delete-btn");
-      deleteBtn.addEventListener("click", () => deleteItem(item.id));
-
-      itemsContainer.appendChild(itemElement);
+      itemsContainer.appendChild(createItemElement(item));
     });
   } else {
     setResponse({ type: "error", data: "No items found." });
@@ -245,33 +230,74 @@ async function deleteItem(id) {
 }
 
 /**
- * Escapes a value for safe interpolation into HTML text or attribute content.
- * Item fields originate from untrusted user input, so every value placed in a
- * template string must pass through escapeHtml before assignment to innerHTML.
+ * Builds an item card element using DOM APIs and textContent so untrusted
+ * item fields are never parsed as HTML.
+ *
+ * @param {{id: (string|number), name: string, price: (string|number), description: string}} item
+ * @return {HTMLDivElement}
  */
-function escapeHtml(value) {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
+function createItemElement({ id, name, price, description }) {
+  const itemElement = document.createElement("div");
+  itemElement.className = "item flex flex-row gap-2.5 p-4 bg-gray-200 rounded";
+  itemElement.dataset.id = String(id ?? "");
 
-/** Add Item Styling */
-function addItemStyling({ id, name, price, description }) {
-  return `
-    <p class="m-auto pl-8 pr-16 text-lg font-bold">ID: <span class="id">${escapeHtml(id)}</span></p>
-    <div class="flex-1">
-        <div class="flex flex-row justify-between mb-3">
-            <p class="text-lg">Name: <span class="name">${escapeHtml(name)}</span></p>
-            <p class="text-lg">Price: <span class="price">$${escapeHtml(price)}</span></p>
-        </div>
-        <p class="text-md text-gray-600 mb-3"><span class="description">${escapeHtml(description)}</span></p>
-        <div class="flex justify-end">
-          <button class="delete-btn p-2 text-md text-white bg-red-500 rounded">Delete item</button>
-        </div>
-    </div>`;
+  const idParagraph = document.createElement("p");
+  idParagraph.className = "m-auto pl-8 pr-16 text-lg font-bold";
+  idParagraph.appendChild(document.createTextNode("ID: "));
+  const idSpan = document.createElement("span");
+  idSpan.className = "id";
+  idSpan.textContent = String(id ?? "");
+  idParagraph.appendChild(idSpan);
+
+  const detailsDiv = document.createElement("div");
+  detailsDiv.className = "flex-1";
+
+  const headerRow = document.createElement("div");
+  headerRow.className = "flex flex-row justify-between mb-3";
+
+  const nameParagraph = document.createElement("p");
+  nameParagraph.className = "text-lg";
+  nameParagraph.appendChild(document.createTextNode("Name: "));
+  const nameSpan = document.createElement("span");
+  nameSpan.className = "name";
+  nameSpan.textContent = String(name ?? "");
+  nameParagraph.appendChild(nameSpan);
+
+  const priceParagraph = document.createElement("p");
+  priceParagraph.className = "text-lg";
+  priceParagraph.appendChild(document.createTextNode("Price: "));
+  const priceSpan = document.createElement("span");
+  priceSpan.className = "price";
+  priceSpan.textContent = `$${price ?? ""}`;
+  priceParagraph.appendChild(priceSpan);
+
+  headerRow.appendChild(nameParagraph);
+  headerRow.appendChild(priceParagraph);
+
+  const descriptionParagraph = document.createElement("p");
+  descriptionParagraph.className = "text-md text-gray-600 mb-3";
+  const descriptionSpan = document.createElement("span");
+  descriptionSpan.className = "description";
+  descriptionSpan.textContent = String(description ?? "");
+  descriptionParagraph.appendChild(descriptionSpan);
+
+  const actionsDiv = document.createElement("div");
+  actionsDiv.className = "flex justify-end";
+
+  const deleteBtn = document.createElement("button");
+  deleteBtn.className = "delete-btn p-2 text-md text-white bg-red-500 rounded";
+  deleteBtn.textContent = "Delete item";
+  deleteBtn.addEventListener("click", () => deleteItem(id));
+  actionsDiv.appendChild(deleteBtn);
+
+  detailsDiv.appendChild(headerRow);
+  detailsDiv.appendChild(descriptionParagraph);
+  detailsDiv.appendChild(actionsDiv);
+
+  itemElement.appendChild(idParagraph);
+  itemElement.appendChild(detailsDiv);
+
+  return itemElement;
 }
 
 /** Initialize */
