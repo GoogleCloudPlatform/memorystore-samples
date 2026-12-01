@@ -19,11 +19,15 @@
 package app;
 
 import java.util.Optional;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Controller;
 import redis.clients.jedis.JedisPooled;
 
 @Controller
 public class DataController {
+
+  static final String SESSION_KEY_PREFIX = "session:";
+  private static final Pattern VALID_TOKEN_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{1,256}$");
 
   private final AccountRepository accountRepository;
   private final JedisPooled jedis;
@@ -31,6 +35,13 @@ public class DataController {
   public DataController(AccountRepository accountRepository, JedisPooled jedis) {
     this.accountRepository = accountRepository;
     this.jedis = jedis;
+  }
+
+  static String sessionKey(String token) {
+    if (token == null || !VALID_TOKEN_PATTERN.matcher(token).matches()) {
+      return null;
+    }
+    return SESSION_KEY_PREFIX + token;
   }
 
   public void register(String email, String username, String password) {
@@ -48,20 +59,33 @@ public class DataController {
 
     // Generate token for the user
     String token = Utils.generateToken(Global.TOKEN_BYTE_LENGTH);
+    String key = sessionKey(token);
+    if (key == null) {
+      throw new IllegalStateException("Generated session token has invalid format");
+    }
 
-    // Store token in Valkey
-    jedis.setex(token, Global.TOKEN_EXPIRATION, username);
+    // Store token in Valkey under the session namespace
+    jedis.setex(key, Global.TOKEN_EXPIRATION, username);
 
     return token;
   }
 
   public void logout(String token) {
-    jedis.del(token);
+    String key = sessionKey(token);
+    if (key == null) {
+      return;
+    }
+    jedis.del(key);
   }
 
   public String verify(String token) {
+    String key = sessionKey(token);
+    if (key == null) {
+      return null;
+    }
+
     // Retrieve username from Valkey
-    String username = jedis.get(token);
+    String username = jedis.get(key);
 
     // No username found for the token
     if (username == null) {
@@ -69,7 +93,7 @@ public class DataController {
     }
 
     // Extend token expiration
-    jedis.expire(token, Global.TOKEN_EXPIRATION);
+    jedis.expire(key, Global.TOKEN_EXPIRATION);
 
     return username;
   }

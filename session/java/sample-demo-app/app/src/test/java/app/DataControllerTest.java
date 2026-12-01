@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.BDDMockito.doThrow;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -96,7 +97,7 @@ class DataControllerTest {
 
         // Assert & Verify
         assertEquals(token, result);
-        verify(jedis).setex(token, Global.TOKEN_EXPIRATION, username);
+        verify(jedis).setex("session:" + token, Global.TOKEN_EXPIRATION, username);
       }
     }
 
@@ -132,7 +133,7 @@ class DataControllerTest {
         // Force an error in Jedis.setex(...)
         doThrow(new RuntimeException("Jedis error"))
             .when(jedis)
-            .setex(token, Global.TOKEN_EXPIRATION, username);
+            .setex("session:" + token, Global.TOKEN_EXPIRATION, username);
 
         // Should throw RuntimeException because Jedis fails
         assertThrows(
@@ -146,14 +147,28 @@ class DataControllerTest {
   class LogoutTests {
 
     @Test
-    @DisplayName("Should delete token from Jedis")
+    @DisplayName("Should delete namespaced session key from Jedis")
     void testLogout() {
       String token = "testToken";
 
       dataController.logout(token);
 
-      // Verify it deletes from Jedis
-      verify(jedis).del(token);
+      // Verify it deletes the namespaced session key from Jedis
+      verify(jedis).del("session:" + token);
+    }
+
+    @Test
+    @DisplayName("Should ignore malformed or namespaced tokens without calling Jedis")
+    void testLogout_RejectsMalformedTokens() {
+      dataController.logout(null);
+      dataController.logout("");
+      dataController.logout("basket:alice");
+      dataController.logout("session:other");
+      dataController.logout("*");
+      dataController.logout("bad token");
+      dataController.logout("a".repeat(257));
+
+      verifyNoInteractions(jedis);
     }
 
     @Test
@@ -162,7 +177,7 @@ class DataControllerTest {
       String token = "testToken";
 
       // Force an error in Jedis.del(...)
-      doThrow(new RuntimeException("Jedis error")).when(jedis).del(token);
+      doThrow(new RuntimeException("Jedis error")).when(jedis).del("session:" + token);
 
       assertThrows(RuntimeException.class, () -> dataController.logout(token));
     }
@@ -178,12 +193,12 @@ class DataControllerTest {
       String token = "testToken";
       String username = "testUser";
 
-      given(jedis.get(token)).willReturn(username);
+      given(jedis.get("session:" + token)).willReturn(username);
 
       String result = dataController.verify(token);
 
       assertEquals(username, result);
-      verify(jedis).expire(token, Global.TOKEN_EXPIRATION);
+      verify(jedis).expire("session:" + token, Global.TOKEN_EXPIRATION);
     }
 
     @Test
@@ -191,7 +206,7 @@ class DataControllerTest {
     void testVerify_InvalidToken() {
       String token = "invalidToken";
 
-      given(jedis.get(token)).willReturn(null);
+      given(jedis.get("session:" + token)).willReturn(null);
 
       String result = dataController.verify(token);
 
@@ -199,11 +214,25 @@ class DataControllerTest {
     }
 
     @Test
+    @DisplayName("Should reject malformed or namespaced tokens without calling Jedis")
+    void testVerify_RejectsMalformedTokens() {
+      assertNull(dataController.verify(null));
+      assertNull(dataController.verify(""));
+      assertNull(dataController.verify("basket:alice"));
+      assertNull(dataController.verify("session:other"));
+      assertNull(dataController.verify("*"));
+      assertNull(dataController.verify("bad token"));
+      assertNull(dataController.verify("a".repeat(257)));
+
+      verifyNoInteractions(jedis);
+    }
+
+    @Test
     @DisplayName("Should throw RuntimeException if Jedis operation fails")
     void testVerify_JedisFailure() {
       String token = "testToken";
 
-      doThrow(new RuntimeException("Jedis error")).when(jedis).get(token);
+      doThrow(new RuntimeException("Jedis error")).when(jedis).get("session:" + token);
 
       assertThrows(RuntimeException.class, () -> dataController.verify(token));
     }
